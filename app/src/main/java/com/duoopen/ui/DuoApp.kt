@@ -9,9 +9,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,20 +21,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.duoopen.effect.DuoAnimationController
+import com.duoopen.effect.DuoAnimationState
 import com.duoopen.fold.DuoShader
-import com.duoopen.fold.FoldLine
-import com.duoopen.fold.HingeAngleSource
-import com.duoopen.fold.isInnerPanel
+import com.duoopen.motion.MotionDetector
+import com.duoopen.motion.MotionSource
 import com.duoopen.overlay.FoldOverlayService
 import com.duoopen.overlay.OverlayState
 import com.duoopen.settings.DuoSettings
@@ -49,32 +45,41 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun DuoApp(foldLineFlow: StateFlow<FoldLine?>) {
+fun DuoApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val config by DuoSettings.config.collectAsStateWithLifecycle()
-    val foldLine by foldLineFlow.collectAsStateWithLifecycle()
 
-    var hingeAngle by remember { mutableFloatStateOf(Float.NaN) }
-    val hinge = remember { HingeAngleSource(context.applicationContext) { hingeAngle = it } }
-    DisposableEffect(hinge) {
-        hinge.start()
-        onDispose { hinge.stop() }
+    var animState by remember { mutableStateOf(DuoAnimationState()) }
+    val animController = remember { DuoAnimationController { state -> animState = state } }
+
+    var isManualProgress by remember { mutableStateOf(false) }
+    var manualProgress by remember { mutableFloatStateOf(0f) }
+
+    val motionDetector = remember {
+        MotionDetector { gesture ->
+            if (!isManualProgress) {
+                animController.trigger(gesture, config.animationDurationMs)
+            }
+        }
     }
 
-    // Without a hinge sensor (emulator, non-foldable) the slider is the only input.
-    var simulate by rememberSaveable { mutableStateOf(hinge.sensor == null) }
-    var simulatedAngle by rememberSaveable { mutableFloatStateOf(120f) }
-    val angle = if (simulate || hinge.sensor == null) simulatedAngle else hingeAngle
-    // Re-read the panel on every configuration change (the fold swaps panels).
-    LocalConfiguration.current
-    val onCover = !simulate && hinge.sensor != null && !context.display.isInnerPanel()
-    val targetTilt = if (angle.isNaN() || onCover) 0f else DuoShader.tiltForHinge(angle, config)
-    val paneTilt by animateFloatAsState(
-        targetValue = targetTilt,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 900f),
-        label = "paneTilt",
-    )
+    val motionSource = remember {
+        MotionSource(context.applicationContext).apply {
+            setListener { sample ->
+                motionDetector.processSample(sample, config)
+            }
+        }
+    }
+
+    DisposableEffect(motionSource) {
+        motionSource.start()
+        onDispose {
+            motionSource.stop()
+            motionDetector.reset()
+            animController.cancel()
+        }
+    }
 
     val shader = remember { DuoShader.create(context) }
     val pxPerMm = remember(context) { DuoShader.pxPerMm(context) }
@@ -110,14 +115,14 @@ fun DuoApp(foldLineFlow: StateFlow<FoldLine?>) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HomePreview(
             image = image,
-            hingeAngle = angle,
-            paneTilt = paneTilt,
-            simulated = simulate,
+            animState = animState,
+            config = config,
+            motionDetector = motionDetector,
             wallpaperActive = wallpaperActive,
             onSetWallpaper = setWallpaper,
             onTune = { showSheet = true },
             modifier = if (shader != null && !overlayRunning) {
-                Modifier.foldEffect(shader, { paneTilt }, config, pxPerMm, foldLine)
+                Modifier.foldEffect(shader, { animState }, config, pxPerMm)
             } else {
                 Modifier
             },
@@ -126,33 +131,30 @@ fun DuoApp(foldLineFlow: StateFlow<FoldLine?>) {
         if (showSheet) {
             ControlSheet(
                 config = config,
-                sensorName = hinge.sensor?.name,
-                hingeAngle = angle,
-                paneTilt = paneTilt,
-                simulate = simulate,
-                onSimulateChange = { simulate = it },
-                simulatedAngle = simulatedAngle,
-                onSimulatedAngleChange = { simulatedAngle = it },
+                sensorAvailable = motionSource.isAvailable(),
+                overlayEnabled = overlayEnabled,
+                isManualProgress = isManualProgress,
+                manualProgress = manualProgress,
+                onManualProgressChange = { p ->
+                    manualProgress = p
+                    isManualProgress = p > 0.001f
+                    if (isManualProgress) {
+                        animController.setManualProgress(p)
+                    } else {
+                        animController.cancel()
+                    }
+                },
+                onTestGesture = { strength, direction ->
+                    isManualProgress = false
+                    manualProgress = 0f
+                    animController.triggerSimulated(strength, direction, config.animationDurationMs)
+                },
                 onPickImage = {
                     pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
                 onDefaultImage = { WallpaperImage.reset(context.applicationContext) },
                 onSetWallpaper = setWallpaper,
-                overlayEnabled = overlayEnabled,
                 onEnableOverlay = { openAccessibilitySettings(context) },
-                onTestOverlay = {
-                    val service = FoldOverlayService.instance
-                    if (service == null) {
-                        Toast.makeText(context, "Turn on the full-screen fold first", Toast.LENGTH_SHORT).show()
-                    } else {
-                        showSheet = false
-                        // Let the sheet finish closing so it isn't in the snapshot.
-                        scope.launch {
-                            kotlinx.coroutines.delay(450)
-                            service.playDemo()
-                        }
-                    }
-                },
                 onDismiss = { showSheet = false },
             )
         }

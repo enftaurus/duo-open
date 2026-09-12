@@ -8,31 +8,31 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Tuning shared by the in-app preview and the live wallpaper.
+ * Configuration for Motion-Gesture Triggered Duo visual effect.
  *
- * @param intensity Multiplier on the physical pane tilt ((180 - hinge) / 2).
- *   1 = physically faithful; higher makes the frost linger further into the open.
- * @param blurSpread Blur radius gained per px of glass/plane separation.
- * @param darkening Fraction of light lost per px of blur radius, authored at the
- *   original's 6 units/mm reference density (normalized per display at draw time).
- * @param eyeDistanceMm Viewer distance from the flat screen plane.
- * @param foldSplitsLong Whether the fold line splits the display's longer side.
- *   Learned from Jetpack WindowManager while the app is open, so the wallpaper
- *   (which can't query fold features) puts the hinge in the right place.
- * @param movingSide Which half swings while the other is held still:
- *   -1 = left (top when the fold is horizontal), +1 = right (bottom), 0 = both.
- * @param coverFrostFromRight On the cover screen, frost grows from the right
- *   edge (hinge on the left); false mirrors it.
- * @param imageVersion Bumped whenever the wallpaper image changes.
+ * @param motionEnabled Whether motion gesture detection is enabled.
+ * @param triggerSensitivity Multiplier on activation threshold (higher = easier to trigger).
+ * @param intensity Visual effect strength multiplier.
+ * @param animationDurationMs Total duration of attack-peak-release animation trajectory.
+ * @param inverted Whether gesture visual direction is inverted.
+ * @param cooldownMs Minimum wait time between consecutive gesture triggers.
+ * @param debugHudEnabled Whether developer telemetry overlay HUD is displayed.
+ * @param blurSpread Radius of frosted glass blur per unit of visual depth.
+ * @param darkening Edge and scatter light absorption factor.
+ * @param eyeDistanceMm Viewer perspective distance from display plane in mm.
+ * @param imageVersion Version timestamp for custom wallpaper image.
  */
 data class DuoConfig(
-    val intensity: Float = 1f,
+    val motionEnabled: Boolean = true,
+    val triggerSensitivity: Float = 1.0f,
+    val intensity: Float = 1.0f,
+    val animationDurationMs: Long = 700L,
+    val inverted: Boolean = false,
+    val cooldownMs: Long = 500L,
+    val debugHudEnabled: Boolean = false,
     val blurSpread: Float = 0.12f,
     val darkening: Float = 0.015f,
     val eyeDistanceMm: Float = 450f,
-    val foldSplitsLong: Boolean = false,
-    val movingSide: Int = -1,
-    val coverFrostFromRight: Boolean = true,
     val imageVersion: Long = 0L,
 )
 
@@ -47,13 +47,16 @@ object DuoSettings {
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val d = DuoConfig()
         _config.value = DuoConfig(
+            motionEnabled = prefs.getBoolean("motionEnabled", d.motionEnabled),
+            triggerSensitivity = prefs.getFloat("triggerSensitivity", d.triggerSensitivity),
             intensity = prefs.getFloat("intensity", d.intensity),
+            animationDurationMs = prefs.getLong("animationDurationMs", d.animationDurationMs),
+            inverted = prefs.getBoolean("inverted", d.inverted),
+            cooldownMs = prefs.getLong("cooldownMs", d.cooldownMs),
+            debugHudEnabled = prefs.getBoolean("debugHudEnabled", d.debugHudEnabled),
             blurSpread = prefs.getFloat("blurSpread", d.blurSpread),
             darkening = prefs.getFloat("darkening", d.darkening),
             eyeDistanceMm = prefs.getFloat("eyeDistanceMm", d.eyeDistanceMm),
-            foldSplitsLong = prefs.getBoolean("foldSplitsLong", d.foldSplitsLong),
-            movingSide = prefs.getInt("movingSide", d.movingSide),
-            coverFrostFromRight = prefs.getBoolean("coverFrostFromRight", d.coverFrostFromRight),
             imageVersion = prefs.getLong("imageVersion", d.imageVersion),
         )
     }
@@ -63,23 +66,23 @@ object DuoSettings {
         if (next == _config.value) return
         _config.value = next
         prefs.edit {
+            putBoolean("motionEnabled", next.motionEnabled)
+            putFloat("triggerSensitivity", next.triggerSensitivity)
             putFloat("intensity", next.intensity)
+            putLong("animationDurationMs", next.animationDurationMs)
+            putBoolean("inverted", next.inverted)
+            putLong("cooldownMs", next.cooldownMs)
+            putBoolean("debugHudEnabled", next.debugHudEnabled)
             putFloat("blurSpread", next.blurSpread)
             putFloat("darkening", next.darkening)
             putFloat("eyeDistanceMm", next.eyeDistanceMm)
-            putBoolean("foldSplitsLong", next.foldSplitsLong)
-            putInt("movingSide", next.movingSide)
-            putBoolean("coverFrostFromRight", next.coverFrostFromRight)
             putLong("imageVersion", next.imageVersion)
         }
     }
 
-    /** Restores the look defaults, keeping fold geometry, moving side and the image. */
+    /** Restores tuning defaults while retaining image version. */
     fun resetTuning() = update {
         DuoConfig(
-            foldSplitsLong = it.foldSplitsLong,
-            movingSide = it.movingSide,
-            coverFrostFromRight = it.coverFrostFromRight,
             imageVersion = it.imageVersion,
         )
     }

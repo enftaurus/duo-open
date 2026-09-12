@@ -11,36 +11,29 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.view.View
 import android.view.ViewGroup
+import com.duoopen.effect.DuoAnimationState
 import com.duoopen.fold.DuoShader
-import com.duoopen.fold.FoldLine
 import com.duoopen.settings.DuoConfig
 import com.duoopen.settings.DuoSettings
 import kotlin.math.ceil
 
 /**
- * Full-screen overlay that draws a frozen screenshot through the fold shader.
- *
- * The shader runs per output pixel with up to 32 taps, which is too much for a
- * 5.5 MP panel at 120 Hz. So the shader view is laid out at 1/[renderScale]
- * size, rendered into its own hardware layer, and scaled back up; the frost
- * hides the upscale, and at tilt 0 the plain snapshot is drawn 1:1 instead.
+ * Full-screen accessibility overlay view rendering the screen snapshot through the Duo motion glass shader.
  */
 class FoldOverlayView(
     context: Context,
     snapshot: Bitmap,
-    /** Hinge geometry for this panel; null = centered from the config. */
-    foldLine: ((w: Float, h: Float, config: DuoConfig) -> FoldLine)? = null,
     private val renderScale: Float = 2f,
 ) : ViewGroup(context) {
 
-    private val fold = FoldView(context, snapshot, renderScale, foldLine)
+    private val fold = FoldView(context, snapshot, renderScale)
     private val flat = FlatView(context, snapshot)
 
-    var tilt: Float
-        get() = fold.tilt
+    var animState: DuoAnimationState
+        get() = fold.animState
         set(value) {
-            fold.tilt = value
-            val useFold = value >= DuoShader.FLAT_EPSILON
+            fold.animState = value
+            val useFold = value.progress >= DuoShader.FLAT_EPSILON && value.active
             fold.visibility = if (useFold) VISIBLE else INVISIBLE
             flat.visibility = if (useFold) INVISIBLE else VISIBLE
         }
@@ -77,7 +70,7 @@ class FoldOverlayView(
 
     private fun exactly(px: Int) = MeasureSpec.makeMeasureSpec(px, MeasureSpec.EXACTLY)
 
-    /** Snapshot drawn 1:1 — pixel-identical to the live screen underneath. */
+    /** Snapshot drawn 1:1 — pixel-identical to live screen. */
     private class FlatView(context: Context, private val snapshot: Bitmap) : View(context) {
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         private val shader = BitmapShader(snapshot, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -94,12 +87,11 @@ class FoldOverlayView(
         }
     }
 
-    /** Snapshot through the fold shader, at reduced resolution. */
+    /** Snapshot through Duo motion shader. */
     private class FoldView(
         context: Context,
         private val snapshot: Bitmap,
         renderScale: Float,
-        private val foldLine: ((w: Float, h: Float, config: DuoConfig) -> FoldLine)?,
     ) : View(context) {
         private val shader: RuntimeShader? = DuoShader.create(context)
         private val pxPerMm = DuoShader.pxPerMm(context) / renderScale
@@ -109,7 +101,7 @@ class FoldOverlayView(
 
         var config: DuoConfig = DuoSettings.config.value
 
-        var tilt = 0f
+        var animState = DuoAnimationState()
             set(value) {
                 if (field != value) {
                     field = value
@@ -127,14 +119,13 @@ class FoldOverlayView(
             val h = height.toFloat()
             if (w <= 1f || h <= 1f) return
             canvas.drawColor(Color.BLACK)
-            val fold = shader
-            if (fold == null) {
+            val foldShader = shader
+            if (foldShader == null || animState.progress < DuoShader.FLAT_EPSILON) {
                 paint.shader = image
             } else {
-                val line = foldLine?.invoke(w, h, config) ?: DuoShader.centeredFold(w, h, config.foldSplitsLong)
-                DuoShader.setUniforms(fold, w, h, tilt, config, pxPerMm, line)
-                fold.setInputShader("content", image)
-                paint.shader = fold
+                DuoShader.setUniforms(foldShader, w, h, animState, config, pxPerMm)
+                foldShader.setInputShader("content", image)
+                paint.shader = foldShader
             }
             canvas.drawRect(0f, 0f, w, h, paint)
         }

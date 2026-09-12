@@ -31,26 +31,22 @@ import com.duoopen.settings.DuoSettings
 import kotlin.math.roundToInt
 
 /**
- * Tuning controls. A modal sheet is its own window, so it stays crisp while
- * the screen behind it folds.
+ * Control and tuning sheet for Motion-Gesture Duo visual effect.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ControlSheet(
     config: DuoConfig,
-    sensorName: String?,
-    hingeAngle: Float,
-    paneTilt: Float,
-    simulate: Boolean,
-    onSimulateChange: (Boolean) -> Unit,
-    simulatedAngle: Float,
-    onSimulatedAngleChange: (Float) -> Unit,
+    sensorAvailable: Boolean,
+    overlayEnabled: Boolean,
+    isManualProgress: Boolean,
+    manualProgress: Float,
+    onManualProgressChange: (Float) -> Unit,
+    onTestGesture: (strength: Float, direction: Float) -> Unit,
     onPickImage: () -> Unit,
     onDefaultImage: () -> Unit,
     onSetWallpaper: () -> Unit,
-    overlayEnabled: Boolean,
     onEnableOverlay: () -> Unit,
-    onTestOverlay: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -65,13 +61,13 @@ fun ControlSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp),
         ) {
-            Text("Full-screen fold", style = MaterialTheme.typography.titleLarge)
+            Text("Full-screen motion overlay", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(4.dp))
             Text(
                 if (overlayEnabled) {
-                    "On — folds the whole screen (any wallpaper, icons, apps) as you open the phone."
+                    "On — plays the Duo glass animation across the entire screen when a wrist gesture is detected."
                 } else {
-                    "Off — only the live wallpaper folds. Turn on “Duo Open full-screen fold” under Accessibility to fold everything."
+                    "Off — turn on “Duo Open full-screen fold” under Accessibility to enable system-wide overlay."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -79,81 +75,126 @@ fun ControlSheet(
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (overlayEnabled) {
-                    Button(onClick = onTestOverlay, modifier = Modifier.weight(1f)) { Text("Test it now") }
-                    OutlinedButton(onClick = onEnableOverlay, modifier = Modifier.weight(1f)) { Text("Accessibility") }
+                    Button(
+                        onClick = { onTestGesture(0.85f, 1.0f) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Test now")
+                    }
+                    OutlinedButton(onClick = onEnableOverlay, modifier = Modifier.weight(1f)) {
+                        Text("Accessibility")
+                    }
                 } else {
-                    Button(onClick = onEnableOverlay, modifier = Modifier.weight(1f)) { Text("Turn on in Accessibility") }
+                    Button(onClick = onEnableOverlay, modifier = Modifier.fillMaxWidth()) {
+                        Text("Turn on in Accessibility")
+                    }
                 }
             }
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
 
-            Text("Unfold effect", style = MaterialTheme.typography.titleLarge)
+            Text("Motion Gesture Settings", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(4.dp))
             Text(
-                if (sensorName != null) "Hinge sensor: $sensorName" else "No hinge sensor found on this device",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "Hinge ${if (hingeAngle.isNaN()) "—" else "${hingeAngle.roundToInt()}°"}  ·  pane tilt %.1f°".format(paneTilt),
+                if (sensorAvailable) "Gyroscope sensor ready" else "Gyroscope sensor not available",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Simulate hinge", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text("Motion Effect", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 Switch(
-                    checked = simulate,
-                    onCheckedChange = onSimulateChange,
-                    enabled = sensorName != null,
-                )
-            }
-            if (simulate) {
-                LabeledSlider(
-                    label = "Hinge angle",
-                    valueText = "${simulatedAngle.roundToInt()}°",
-                    value = simulatedAngle,
-                    onValueChange = onSimulatedAngleChange,
-                    range = 60f..180f,
+                    checked = config.motionEnabled,
+                    onCheckedChange = { v -> DuoSettings.update { it.copy(motionEnabled = v) } },
+                    enabled = sensorAvailable,
                 )
             }
 
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
-            Text("Moving half", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(-1 to "Left", 1 to "Right", 0 to "Both").forEach { (side, label) ->
-                    FilterChip(
-                        selected = config.movingSide == side,
-                        onClick = { DuoSettings.update { it.copy(movingSide = side) } },
-                        label = { Text(label) },
-                    )
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Direction Inverted", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Switch(
+                    checked = config.inverted,
+                    onCheckedChange = { v -> DuoSettings.update { it.copy(inverted = v) } },
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            Text("Cover screen frost from", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(true to "Right", false to "Left").forEach { (fromRight, label) ->
-                    FilterChip(
-                        selected = config.coverFrostFromRight == fromRight,
-                        onClick = { DuoSettings.update { it.copy(coverFrostFromRight = fromRight) } },
-                        label = { Text(label) },
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
 
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Debug HUD Telemetry", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Switch(
+                    checked = config.debugHudEnabled,
+                    onCheckedChange = { v -> DuoSettings.update { it.copy(debugHudEnabled = v) } },
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
             LabeledSlider(
-                label = "Strength",
+                label = "Trigger Sensitivity",
+                valueText = "%.2f×".format(config.triggerSensitivity),
+                value = config.triggerSensitivity,
+                onValueChange = { v -> DuoSettings.update { it.copy(triggerSensitivity = v) } },
+                range = 0.5f..3.0f,
+            )
+            LabeledSlider(
+                label = "Effect Strength",
                 valueText = "%.2f×".format(config.intensity),
                 value = config.intensity,
                 onValueChange = { v -> DuoSettings.update { it.copy(intensity = v) } },
-                range = 0.5f..3f,
+                range = 0.5f..3.0f,
             )
             LabeledSlider(
-                label = "Frost",
+                label = "Animation Duration",
+                valueText = "${config.animationDurationMs} ms",
+                value = config.animationDurationMs.toFloat(),
+                onValueChange = { v -> DuoSettings.update { it.copy(animationDurationMs = v.toLong()) } },
+                range = 400f..1200f,
+            )
+            LabeledSlider(
+                label = "Gesture Cooldown",
+                valueText = "${config.cooldownMs} ms",
+                value = config.cooldownMs.toFloat(),
+                onValueChange = { v -> DuoSettings.update { it.copy(cooldownMs = v.toLong()) } },
+                range = 200f..1000f,
+            )
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+
+            Text("Simulate Animation", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onTestGesture(0.35f, 1.0f) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Test Weak")
+                }
+                Button(
+                    onClick = { onTestGesture(0.70f, 1.0f) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Test Normal")
+                }
+                Button(
+                    onClick = { onTestGesture(1.00f, 1.0f) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Test Strong")
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            LabeledSlider(
+                label = "Manual Progress",
+                valueText = "%.2f".format(manualProgress),
+                value = manualProgress,
+                onValueChange = onManualProgressChange,
+                range = 0f..1f,
+            )
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+
+            LabeledSlider(
+                label = "Frost Spread",
                 valueText = "%.2f".format(config.blurSpread),
                 value = config.blurSpread,
                 onValueChange = { v -> DuoSettings.update { it.copy(blurSpread = v) } },
@@ -167,26 +208,14 @@ fun ControlSheet(
                 range = 0f..0.04f,
             )
             LabeledSlider(
-                label = "Eye distance",
+                label = "Eye Distance",
                 valueText = "${config.eyeDistanceMm.roundToInt()} mm",
                 value = config.eyeDistanceMm,
                 onValueChange = { v -> DuoSettings.update { it.copy(eyeDistanceMm = v) } },
                 range = 200f..800f,
             )
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Fold splits the ${if (config.foldSplitsLong) "long" else "short"} side",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                TextButton(onClick = { DuoSettings.update { it.copy(foldSplitsLong = !it.foldSplitsLong) } }) {
-                    Text("Flip")
-                }
-            }
-            TextButton(onClick = DuoSettings::resetTuning) { Text("Reset tuning") }
+
+            TextButton(onClick = DuoSettings::resetTuning) { Text("Reset Tuning") }
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
 
